@@ -637,9 +637,11 @@ class Evaluator(AbstractEvaluator):
         indexed_responses = { x.get_index():x.get_full_response() for x in gpt_responses }
         # añadir columnas al dataframe, vinculadas por el índice
         # NOTA: puede haber índices faltantes por errores en la respuesta de GPT
-        # por eso hay que usar .loc e .index.map
-        df.loc[:,COLNAME_AI_GRADES] = df.index.map(indexed_assessments)
-        df.loc[:,COLNAME_AI_FULL_EVALUATIONS] = df.index.map(indexed_responses)
+        # por eso hay que usar .index.map (deja NaN en los que falten).
+        # Se sustituye la columna entera (no .loc): si la entrada ya trae
+        # estas columnas, no se hereda su tipo anterior.
+        df[COLNAME_AI_GRADES] = df.index.map(indexed_assessments)
+        df[COLNAME_AI_FULL_EVALUATIONS] = df.index.map(indexed_responses)
 
         self.result = df
         logger.info(f'"{self.evaluator_id}" run successfully')

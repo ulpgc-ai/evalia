@@ -98,6 +98,19 @@ class TestEvaluator(unittest.TestCase):
         self.assertTrue("evaluación IA" in columnas_resultado)
         self.assertTrue("respuesta completa IA" in columnas_resultado)
 
+    def test_df_salida_con_columnas_de_resultados_previas(self):
+        # La entrada es la salida de una evaluación anterior: ya trae las
+        # columnas de resultados, y "evaluación IA" es de tipo entero.
+        # Las columnas se sustituyen enteras, sin heredar el tipo anterior.
+        df_entrada = pd.DataFrame(respuestas_estudiantes)
+        df_entrada["evaluación IA"] = 0
+        df_entrada["respuesta completa IA"] = "anterior"
+        evaluator = self.new_evaluator()
+        evaluator.student_responses = df_entrada
+        df_result = evaluator.run()
+        self.assertEqual(df_result.shape, (7, 4))
+        self.assertFalse((df_result["respuesta completa IA"] == "anterior").any())
+
     def test_openai(self):
         evaluator = self.new_evaluator()
         evaluator.gpt_manager = MODELO_GPT
