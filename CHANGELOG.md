@@ -4,6 +4,15 @@ Todas las modificaciones importantes de este proyecto quedan documentadas en est
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/) y sigue [Semantic Versioning](https://semver.org/).
 
 ---
+## [0.5.1] - 2026-12-06
+
+### Arreglado
+- `process_gpt_responses()` (y por tanto `run()`) fallaba con `TypeError` en pandas 3 si el
+  DataFrame de entrada ya traía las columnas "evaluación IA" o "respuesta completa IA" con un
+  tipo incompatible (p. ej. al reevaluar la salida de una evaluación anterior). Ahora esas
+  columnas se sustituyen enteras.
+
+
 ## [0.5.0] - 2026-10-07
 
 Mejora del tratamiento del archivo con las respuestas de GPT.
