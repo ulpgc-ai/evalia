@@ -8,11 +8,12 @@ import os
 # Clase para evaluador automático
 from evalia.evaluators import Evaluator
 
-# Para leer prompts desde cadenas de texto
-from evalia.prompts import PromptFromString
+# Para leer prompts desde cadenas de texto, con el formato nuevo de prompts
+# (el prompt describe cómo evaluar UNA respuesta y qué valores devolver)
+from evalia.prompts import PromptFromString, RubricPromptBuilder
 
 # Para configurar el modelo GPT que se va a usar
-MODELO_GPT = 'gpt-4o-mini'
+MODELO_GPT = 'gpt-5.5'
 
 # Directorio de salida
 OUTPUT_DIR = "./output"
@@ -24,13 +25,16 @@ Eres un evaluador de geografía y te han pedido que evalúes si los estudiantes
 conocen las capitales de los países europeos.
 Al estudiante se le da la siguiente instrucción:
 "escribe una lista de cinco capitales europeas".
-A continuación te pasaré una lista de respuestas de estudiantes. 
-Cada respuesta tiene un número de índice y la lista de ciudades.
+La respuesta del estudiante es una lista de ciudades.
+
 Tienes que calificar cada respuesta de la siguiente forma:
 1 = hay al menos cinco nombres y todos son capitales europeas.
 0 = cualquier otro caso.
 No importan las faltas de ortografía, por ejemplo considera correctas "Berlin" y "Verlin".
-Tu calificación debe venir en este formato: <número de respuesta>. <calificación>
+
+Por cada respuesta, devuelve:
+- La calificación (1 o 0)
+- Una breve justificación de la calificación.
 '''
 
 respuestas_estudiantes = {
@@ -51,6 +55,7 @@ evaluador = Evaluator(
     evaluator_id = "capitales europeas",
     student_responses = pd.DataFrame(respuestas_estudiantes),
     prompt = PromptFromString(PROMPT),
+    prompt_builder = RubricPromptBuilder(),
     gpt_manager = MODELO_GPT,
     query_batch_length=20 # envía a GPT las respuestas en lotes de 20
 )

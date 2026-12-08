@@ -91,12 +91,13 @@ class TestEvaluator(unittest.TestCase):
         df_result = evaluator.run()
         self.assertIsInstance(df_result, pd.DataFrame)
         self.assertEqual(df_result.shape[0], 7)
-        self.assertEqual(df_result.shape[1], 4)
+        self.assertEqual(df_result.shape[1], 5)
         columnas_resultado = df_result.columns
         self.assertTrue("respuesta" in columnas_resultado)
         self.assertTrue("calificación real" in columnas_resultado)
         self.assertTrue("evaluación IA" in columnas_resultado)
         self.assertTrue("respuesta completa IA" in columnas_resultado)
+        self.assertTrue("estado IA" in columnas_resultado)
 
     def test_df_salida_con_columnas_de_resultados_previas(self):
         # La entrada es la salida de una evaluación anterior: ya trae las
@@ -105,11 +106,13 @@ class TestEvaluator(unittest.TestCase):
         df_entrada = pd.DataFrame(respuestas_estudiantes)
         df_entrada["evaluación IA"] = 0
         df_entrada["respuesta completa IA"] = "anterior"
+        df_entrada["estado IA"] = "anterior"
         evaluator = self.new_evaluator()
         evaluator.student_responses = df_entrada
         df_result = evaluator.run()
-        self.assertEqual(df_result.shape, (7, 4))
+        self.assertEqual(df_result.shape, (7, 5))
         self.assertFalse((df_result["respuesta completa IA"] == "anterior").any())
+        self.assertFalse((df_result["estado IA"] == "anterior").any())
 
     def test_openai(self):
         evaluator = self.new_evaluator()
@@ -117,12 +120,13 @@ class TestEvaluator(unittest.TestCase):
         df_result = evaluator.run()
         self.assertIsInstance(df_result, pd.DataFrame)
         self.assertEqual(df_result.shape[0], 7)
-        self.assertEqual(df_result.shape[1], 4)
+        self.assertEqual(df_result.shape[1], 5)
         columnas_resultado = df_result.columns
         self.assertTrue("respuesta" in columnas_resultado)
         self.assertTrue("calificación real" in columnas_resultado)
         self.assertTrue("evaluación IA" in columnas_resultado)
         self.assertTrue("respuesta completa IA" in columnas_resultado)
+        self.assertTrue("estado IA" in columnas_resultado)
 
 
 # Definida a nivel de módulo (no dentro de un test) a propósito: pickle

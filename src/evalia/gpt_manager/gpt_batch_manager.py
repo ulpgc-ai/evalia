@@ -158,8 +158,36 @@ class GPTBatchManager(GPTManager):
             batch_id = f.read()
         return self.GPTBatchTask(batch_id)
     
-    # TODO: ordenar las respuestas según "custom_id" y 
-    # poner respuestas nulas en las omitidas
+    @staticmethod
+    def _responses_from_output(lines, total: int) -> list:
+        '''
+        Rebuild the replies in query order from the lines of the batch output file.
+
+        The output file is unordered and only holds the requests that got a
+        reply: each line is matched to its query by custom_id (1, 2, ...,
+        see _build_jsonl_file). A request without a valid reply is None.
+        '''
+        responses = [None] * total
+        for line in lines:
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            position = int(record['custom_id']) - 1
+            response = record.get('response') or {}
+            body = response.get('body')
+            if response.get('status_code') != 200 or not body or 'choices' not in body:
+                logger.warning(f"Batch request {record['custom_id']} failed: "
+                               f"{record.get('error') or response.get('status_code')}")
+                continue
+            if not 0 <= position < total:
+                logger.warning(f"Unexpected custom_id {record['custom_id']} in the batch output")
+                continue
+            responses[position] = ChatCompletion.model_validate(body)
+        missing = responses.count(None)
+        if missing:
+            logger.warning(f"{missing} of {total} batch requests without a reply")
+        return responses
+
     def get_response(self, task: GPTBatchTask,
                      timeout=0, retry=1) -> Tuple[list,dict]:
         '''
@@ -193,15 +221,15 @@ class GPTBatchManager(GPTManager):
         if batch_object.status != "completed":
             raise Exception(f"Batch {batch_id} failed: {batch_object.errors}")
         
-        batch_file = self.client.files.content(batch_object.output_file_id)
-
-        # extract the GPT responses from the batch output file
-        lines = batch_file.content.splitlines()
-        dict_responses = [ json.loads(l)['response']['body'] for l in lines ]
-        openai_responses = [ 
-            ChatCompletion.model_validate(r) 
-            for r in dict_responses
-            ]
+        # extract the GPT responses from the batch output file, in query order
+        # (None for the requests that failed: they are not in the output file)
+        if batch_object.output_file_id is not None:
+            batch_file = self.client.files.content(batch_object.output_file_id)
+            lines = batch_file.content.splitlines()
+        else:
+            lines = []
+        openai_responses = self._responses_from_output(
+            lines, batch_object.request_counts.total)
         
         # calculate stats
         final_times = [ 
@@ -214,11 +242,11 @@ class GPTBatchManager(GPTManager):
         elapsed_time = end_time - batch_object.created_at
                          
         stats = {
-            "input_tokens": 
-            sum([ r.usage.prompt_tokens for r in openai_responses ]),
+            "input_tokens":
+            sum([ r.usage.prompt_tokens for r in openai_responses if r is not None ]),
 
-            "output_tokens": 
-            sum([ r.usage.completion_tokens for r in openai_responses ]),
+            "output_tokens":
+            sum([ r.usage.completion_tokens for r in openai_responses if r is not None ]),
 
             "elapsed_time": elapsed_time,
         }
@@ -263,7 +291,8 @@ def get_response_from_task(batch_id):
 
     messages, stats = gpt_manager.get_response(task)
 
-    text_responses = [ m.choices[0].message.content for m in messages ]
+    text_responses = [ None if m is None else m.choices[0].message.content
+                       for m in messages ]
     for i,r in enumerate(text_responses, start=1):
         print(f"{i}. {r}")
 
