@@ -10,11 +10,11 @@ import os
 from evalia.evaluators import Evaluator
 
 # Para leer prompts desde ficheros de texto
-from evalia.prompts import PromptFromTextFile
+from evalia.prompts import PromptFromTextFile, RubricPromptBuilder
 
 # Para configurar el modelo GPT que se va a usar
-MODELO_GPT = 'gpt-4o-mini'
-#MODELO_GPT = 'gpt-3.5-turbo'
+MODELO_GPT = 'gpt-5.5'
+# MODELO_GPT = 'gpt-4o-mini' -- este modelo no era capaz de resolver el ejercicio
 
 # Directorio de salida
 OUTPUT_DIR = "./output"
@@ -33,12 +33,12 @@ respuestas_estudiantes = {
 }
 
 PROMPT_FILE = "./examples/prompt_oraciones_compuestas.txt"
-prompt = PromptFromTextFile(PROMPT_FILE)
 
 evaluador = Evaluator(
-    evaluator_id = "oraciones_compuestas",
+    evaluator_id = "oraciones_compuestas_11",
     student_responses = pd.DataFrame(respuestas_estudiantes),
-    prompt = prompt,
+    prompt = PromptFromTextFile(PROMPT_FILE),
+    prompt_builder = RubricPromptBuilder(),
     gpt_manager = MODELO_GPT,
     query_batch_length=20
 )
