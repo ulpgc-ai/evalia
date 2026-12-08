@@ -13,7 +13,7 @@ from evalia.evaluators import Evaluator
 from evalia.prompts import PromptFromString, RubricPromptBuilder
 
 # Para configurar el modelo GPT que se va a usar
-MODELO_GPT = 'gpt-5.5'
+MODELO_GPT = 'gpt-4o-mini'
 
 # Directorio de salida
 OUTPUT_DIR = "./output"
@@ -21,7 +21,7 @@ if not os.path.exists(OUTPUT_DIR):
     os.makedirs(OUTPUT_DIR)
 
 PROMPT = '''
-Eres un evaluador de geografía y te han pedido que evalúes si los estudiantes 
+Eres un profesor de geografía y vas a evaluar si tus estudiantes 
 conocen las capitales de los países europeos.
 Al estudiante se le da la siguiente instrucción:
 "escribe una lista de cinco capitales europeas".
@@ -39,15 +39,16 @@ Por cada respuesta, devuelve:
 
 respuestas_estudiantes = {
     "respuesta": [
-        "Madrid, París, Berlín, Roma, Lisboa",
+        "Madrid, París, Berlín, Roma, Lisboa", # correcto
         "Madriz, Paris, Verlin, Rroma, Lisbona", # con faltas de ortografía
-        "París, Londres",
-        "Pekín, Tokio, París, Roma, Copenhague, Londres",
-        "esto es una respuesta inválida",
-        "Madrid, París, Berlín, Roma, Lisboa, Londres",
-        "Barcelona, Londres, Rotterdam, Salzburgo"
+        "París, Londres", # número insuficiente de capitales
+        "Pekín, Tokio, París, Roma, Copenhague, Londres", # incluye capitales no europeas
+        "esto es una respuesta inválida",  
+        "Madrid, París, Berlín, Roma, Lisboa, Londres", # correcto, seis capitales 
+        "Madrid, París, Berlín, Roma, Estambul, Londres", # cinco capitales correctas, pero hay una de más que está mal
+        "Barcelona, Londres, Rotterdam, Salzburgo" # cuatro ciudades, y solo una es capital
         ],
-    "calificación real": [1, 1, 0, 0, 0, 1, 0]
+    "calificación real": [1, 1, 0, 0, 0, 1, 0, 0]
 }
 
 

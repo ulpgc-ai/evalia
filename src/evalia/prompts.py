@@ -119,16 +119,21 @@ Eres un evaluador de respuestas de estudiantes. Sigue este protocolo.
 
 ## Formato de salida
  
-Es obligatorio y prevalece sobre cualquier otra indicación
+Estas especificaciones son obligatorias y prevalecen sobre cualquier otra indicación
 de formato que aparezca en las instrucciones:
-- Una línea por cada respuesta recibida, en el mismo orden, sin omitir ninguna.
-- Cada línea es una lista JSON válida: [<índice>, <valor 1>, <valor 2>, ...],
-  con los valores que piden las instrucciones, en el orden en que aparecen.
-- Todas las líneas tienen los mismos valores, también cuando la respuesta esté
-  vacía o no se pueda evaluar.
-- El índice es el mismo número que acompaña a la respuesta.
+
+- Cada respuesta recibida dará lugar a una línea de salida, 
+  en el mismo orden, sin omitir ninguna de las respuestas.
+- Cada línea de salida será una lista JSON válida: 
+  [ <índice>, <valor 1>, <valor 2>, ... ] seguida por un salto de línea.
+  No habrá ningún carácter adicional ni al principio ni al final.
+- Cada línea de salida contendrá los valores que piden las instrucciones, 
+  en el mismo orden en el que aparecen en esas instrucciones.
+- Todas las líneas de salida tienen los mismos valores,
+  también cuando la respuesta esté vacía o no se pueda evaluar.
+- El índice es el mismo número que acompaña a la respuesta evaluada.
 - Cada valor de la lista tendrá el tipo apropiado, según cómo se haya definido
-  el valor: un número, una cadena JSON o una (sub)lista JSON.
+  en las instrucciones: un número, una cadena JSON o una (sub)lista JSON.
 - No escribas nada más: ni encabezados, ni explicaciones, ni bloques de código. 
   Solamente las listas JSON, una por cada respuesta."""
 
