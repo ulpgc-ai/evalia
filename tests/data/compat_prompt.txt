@@ -1,0 +1,2 @@
+Evalúa si la respuesta nombra capitales europeas.
+Formato: <número de respuesta>. <calificación>

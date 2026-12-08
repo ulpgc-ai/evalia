@@ -1,0 +1,5 @@
+[
+    {"role": "system", "content": "Eres un evaluador de geografía."},
+    {"role": "user", "content": "Evalúa si la respuesta nombra capitales europeas.\nFormato: <número de respuesta>. <calificación>"},
+    {"role": "assistant", "content": "De acuerdo. Pásame las respuestas."}
+]

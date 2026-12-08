@@ -1,41 +1,37 @@
 """
 class AbstractEvaluator
 -----------------------
-Clase abstracta para la evaluación de un ítem.
+Abstract evaluation of an item.
 
-Métodos abstractos:
+Abstract methods:
 
-- build_prompt_preamble(): produce un JSON con la conversación inicial que se 
-  repite en todas las interacciones con GPT.
-- read_sample_answers(): lee una muestra de respuestas desde una fuente de datos (un DataFrame).
-- build_gpt_queries(): convierte la muestra en una colección de textos para el GPT.
-- receive_gpt_responses(): recibe las respuestas de GPT en el JSON de OpenAI.
-- process_gpt_responses(): transforma las respuestas de GPT en un DataFrame listo para explotar.
-- get_stats(): devuelve estadísticas de la interacción con GPT.
+- read_sample_answers(): read a sample of student answers (a DataFrame).
+- build_gpt_queries(): turn the sample into the list of queries for the model.
+- send_gpt_queries(), receive_gpt_responses_new(): send the queries and receive the replies.
+- receive_gpt_responses(): (legacy) send the queries and wait for the replies.
+- process_gpt_responses(): turn the replies into a DataFrame with the results.
+- get_stats(): statistics of the interaction with the model.
 
-Estos métodos se orquestan en el siguiente método plantilla:
-
-- run(): ejecuta todos los pasos anteriores. Devuelve las respuestas, un DataFrame y
-  el tiempo consumido
+The template method run() orchestrates these steps and returns the DataFrame.
 
 class Evaluator
 ---------------
-Clase concreta con la implementación básica para procesar un ítem típico y
-proporcionar una evaluación.
-Esta clase sirve para la mayoría de los prompts. Tiene un par de métodos
-para tratar las respuestas antes y después de ser procesados por GPT:
+Concrete evaluator for most items. It combines:
 
-- preprocess_one_answer(text) -> devuelve un texto listo para GPT
-- postprocess_one_gpt_response(text) -> nuevo texto listo para el DataFrame de respuesta
+- a PromptSource (where the prompt text comes from),
+- a PromptBuilder (how the text and each batch of answers are wrapped into a
+  query, and which ResponseReader reads the replies). By default, the source's
+  default builder (classic mode).
 
-Por defecto, estos métodos no transforman nada. 
-Para ítems más complicados o con particularidades, se pueden ir especializando
-estos métodos.
+Two extension points, which do nothing by default:
 
+- preprocess_one_answer(text): transform each answer before it is sent.
+- postprocess_one_gpt_response(values): transform the values read for each
+  answer before they go to the result DataFrame.
 """
 
 from abc import ABC, abstractmethod
-from typing import Callable, Type, TypeVar
+from typing import Callable, Iterator, Type, TypeVar
 import inspect
 import time
 import pandas as pd
@@ -47,9 +43,9 @@ import warnings
 from openai.types.chat.chat_completion import ChatCompletion
 
 from evalia.logs import get_logger
-from evalia.prompts import PromptSource
+from evalia.prompts import PromptSource, PromptBuilder, ClassicPromptBuilder
 from evalia.gpt_manager import GPTManager, GPTTask, gpt_factory
-from evalia.gpt_responses import GPTResponse, GPTResponseOneLine
+from evalia.gpt_responses import GPTResponse, GPTResponseOneLine, ClassicResponseReader
 from evalia.config import cache_dir
 
 DEFAULT_TEMPERATURE = 0.0
@@ -57,6 +53,7 @@ DEFAULT_TEMPERATURE = 0.0
 # Columnas que añade el evaluador automático al DataFrame de respuestas
 COLNAME_AI_GRADES = "evaluación IA"
 COLNAME_AI_FULL_EVALUATIONS = "respuesta completa IA"
+COLNAME_AI_STATUS = "estado IA"
 
 # Tiempo de espera para recibir respuesta de GPT (segundos)
 GPT_TIMEOUT = 0
@@ -75,11 +72,6 @@ class AbstractEvaluator(ABC):
    
     def __init__(self):
       self.temperature = DEFAULT_TEMPERATURE
-   
-    @abstractmethod
-    def build_prompt_preamble(self):
-        '''return a dict list with a chat.completion conversation'''
-        pass
    
     @abstractmethod
     def read_sample_answers(self):
@@ -116,7 +108,7 @@ class AbstractEvaluator(ABC):
         pass
 
     @abstractmethod
-    def process_gpt_responses(self):
+    def process_gpt_responses(self) -> pd.DataFrame:
         '''
         Post-process the gpt response after it is received.
         Return a DataFrame with added columns with the gpt
@@ -124,7 +116,7 @@ class AbstractEvaluator(ABC):
         '''
         pass
 
-    def run(self):
+    def run(self) -> pd.DataFrame:
         '''template method that runs the whole evaluation process'''
         self.build_gpt_queries()
         self.send_gpt_queries()
@@ -139,7 +131,7 @@ logger = get_logger(__name__)
 # --- clase base para casi cualquier ítem
 
 class Evaluator(AbstractEvaluator):
-    '''Clase base para la mayoría de los ítems'''
+    '''Base class for most items'''
 
     def __init__ (self, 
                   evaluator_id='',
@@ -151,33 +143,52 @@ class Evaluator(AbstractEvaluator):
                   model: str | None = None,
                   batch_api: bool = False,
                   query_batch_length=20,
-                  gpt_response_class: Type[GPTResponse] = GPTResponseOneLine,
-                  autosave_gpt_responses: bool = True
+                  gpt_response_class: Type[GPTResponse] | None = None,
+                  autosave_gpt_responses: bool = True,
+                  prompt_builder: PromptBuilder | None = None,
                   ):
         '''
         Args:
 
-        - evaluator_id: identificador del evaluador automático. Normalmente será una string.
-        - student_responses: un DataFrame con al menos una columna con las respuestas de los estudiantes.
-        - responses_column: índice de la columna de respuestas en el DataFrame.
-          Puede ser un entero o una string. Por defecto es la primera columna del DataFrame.
-        - sample_selector: el rango de respuestas que se seleccionarán del DataFrame. Puede ser
-          un slice (ej. slice(0,15)), una lista de índices (ej. [1,7,99]), un entero N que servirá para
-          tomar una muestra aleatoria de N respuestas, o un objeto Callable
-          (ej. una expresión lambda). Si se deja a None, se seleccionan todas las respuestas.
-        - gpt_manager: se puede aportar un objeto GPTManager ya inicializado. Si no se aporta, se
-          puede especificar el modelo de GPT que se usará
-        - model: el modelo de GPT que se usará, ej. 'gpt-4o' (argumento alternativo a gpt_manager).
-        - batch_api: si es True, se usará la API de lotes (Batch API) de OpenAI.
-        - query_batch_length: número de respuestas que se empaquetarán en cada consulta a GPT. 
-          Vale cualquier valor entero de 1 en adelante.
-        - gpt_response_class: modalidad de respuesta de GPT (una línea o varias líneas).
-        - autosave_gpt_responses: si es True (por defecto), al recibir las respuestas de GPT
-          guarda una copia local en un JSON, en el directorio EVALIA_CACHE_DIR.
-          Sirve para diagnosticar problemas o para volver
-          a procesar las respuestas con rerun_gpt_responses() sin invocar de nuevo a GPT.
+        - evaluator_id: identifier of the evaluator, normally a string. It also
+          names the files where the evaluator and the replies are saved.
+        - student_responses: a DataFrame with at least one column of student answers.
+        - responses_column: column of the answers in the DataFrame, by position (int)
+          or by name (str). By default, the first column.
+        - prompt: the PromptSource with the prompt text.
+        - sample_selector: which answers are evaluated: a slice (e.g. slice(0, 15)),
+          a list of indices (e.g. [1, 7, 99]), an integer N for a random sample of N
+          answers, or a callable (e.g. a lambda). None: all the answers.
+        - gpt_manager: an already initialised GPTManager, or a model name
+          (alternative to model).
+        - model: the model to use, e.g. 'gpt-4o' (alternative to gpt_manager).
+        - batch_api: if True, use OpenAI's Batch API.
+        - query_batch_length: number of answers sent in each query (1 or more).
+        - gpt_response_class: classic mode only: the GPTResponse class that reads
+          the replies. None means GPTResponseOneLine. Ignored (with a warning) if
+          prompt_builder brings its own reader.
+        - autosave_gpt_responses: if True (default), a copy of the replies is saved
+          as JSON in EVALIA_CACHE_DIR when they arrive, to diagnose problems or to
+          process them again with rerun_gpt_responses() without calling the model.
+        - prompt_builder: how the prompt text and each batch of answers are
+          wrapped into a query (e.g. RubricPromptBuilder() for the new prompt
+          format). None: the prompt source's default builder (classic mode).
         '''
         super().__init__()
+
+        if query_batch_length < 1:
+            raise ValueError(
+                f"query_batch_length debe ser 1 o más (se recibió {query_batch_length})")
+        if gpt_response_class is not None and prompt_builder is not None \
+                and prompt_builder.response_reader() is not None:
+            warnings.warn(
+                "gpt_response_class is ignored: the prompt builder provides its own reader",
+                stacklevel=2)
+        if type(self).gpt_input_text is not Evaluator.gpt_input_text:
+            warnings.warn(
+                f"{type(self).__name__} overrides gpt_input_text(), which is no longer "
+                "used; override preprocess_one_answer() or provide a PromptBuilder",
+                DeprecationWarning, stacklevel=2)
 
         # Set GPT manager
         self._gpt_manager = None
@@ -199,9 +210,10 @@ class Evaluator(AbstractEvaluator):
         self.student_responses = student_responses
         self.responses_column = responses_column
         self.prompt = prompt
+        self.prompt_builder = prompt_builder
         self.sample_selector = sample_selector
         self.query_batch_length = query_batch_length
-        self.gpt_response_class = gpt_response_class
+        self.gpt_response_class = gpt_response_class or GPTResponseOneLine
         self.autosave_gpt_responses = autosave_gpt_responses
 
         # Reset execution state variables
@@ -315,6 +327,8 @@ class Evaluator(AbstractEvaluator):
     def __setstate__(self,state):
         # Evaluadores guardados con versiones anteriores a autosave_gpt_responses
         state.setdefault('autosave_gpt_responses', True)
+        # Evaluators saved before prompt builders existed (classic mode)
+        state.setdefault('prompt_builder', None)
         self.__dict__.update(state)
         self.gpt_manager = state['_gpt_manager']
         self.model = self.gpt_manager.model
@@ -453,7 +467,8 @@ class Evaluator(AbstractEvaluator):
                 )
         if filename is None:
             filename = self.gpt_responses_filename(self.evaluator_id)
-        dictlist = [ x.model_dump() for x in self.gpt_responses ]
+        # A failed request (None) is saved as null
+        dictlist = [ None if x is None else x.model_dump() for x in self.gpt_responses ]
         with open(filename,"w") as f:
             json.dump(dictlist,f,indent=2)
         logger.debug(f'"{self.evaluator_id}" GPT responses saved to file "{filename}"')
@@ -486,9 +501,26 @@ class Evaluator(AbstractEvaluator):
     # --- end of GPT responses section
 
     def build_prompt_preamble(self):
+        '''Deprecated: queries are now built by the PromptBuilder.
+        Kept only for scripts that call it directly; the evaluator no longer uses it.'''
+        warnings.warn(
+            "Evaluator.build_prompt_preamble() is deprecated; "
+            "queries are built by the PromptBuilder",
+            DeprecationWarning, stacklevel=2)
         assert self.prompt is not None
-        return self.prompt.get_prompt()
-        
+        # Same as self.prompt.get_prompt(), without a second warning
+        return self.prompt.default_builder().build_preamble(self.prompt.get_text())
+
+    def _resolved_builder(self) -> PromptBuilder:
+        '''The prompt builder in use: the given one or the source's default.
+        Without either (e.g. rerun_gpt_responses() on an evaluator with no
+        prompt), the classic builder, which reads the replies as before.'''
+        if self.prompt_builder is not None:
+            return self.prompt_builder
+        if self.prompt is not None:
+            return self.prompt.default_builder()
+        return ClassicPromptBuilder()
+
     def read_sample_answers(self):
         '''Lee una muestra de respuestas de los estudiantes'''
         assert self.student_responses is not None
@@ -515,56 +547,47 @@ class Evaluator(AbstractEvaluator):
         '''
         return text
 
-    def gpt_input_text(self,index,student_answer):
-        '''format one answer as GPT text: a JSON list'''
+    def gpt_input_text(self, index, student_answer):
+        '''Deprecated: answers are now formatted by the PromptBuilder.
+        Kept only for scripts that call it directly; the evaluator no longer uses it.'''
+        warnings.warn(
+            "Evaluator.gpt_input_text() is deprecated; "
+            "answers are formatted by the PromptBuilder",
+            DeprecationWarning, stacklevel=2)
         processed_answer = self.preprocess_one_answer(student_answer)
-        json_student_answer = json.dumps(processed_answer)
-        json_list = f'[ {index}, {json_student_answer} ]'
-        return json_list
-            
-    def build_gpt_queries(self):
-        if self.queries is not None:
-            return self.queries
-        prompt_preamble = self.build_prompt_preamble()
-        dataset_answers = self.read_sample_answers()
+        return ClassicPromptBuilder().encode_answer(index, processed_answer)
 
-        if isinstance(self.responses_column,int):
-            getcol = lambda x: x.iloc[self.responses_column]
-        elif isinstance(self.responses_column,str):
-            getcol = lambda x: x.loc[self.responses_column]
+    def _iter_batches(self) -> Iterator[list[tuple[int, object]]]:
+        '''Yield the sample answers in batches of query_batch_length
+        consecutive (index, raw answer) pairs. The last batch may be shorter.'''
+        answers = self.read_sample_answers()
+        if isinstance(self.responses_column, int):
+            column = answers.iloc[:, self.responses_column]
+        elif isinstance(self.responses_column, str):
+            column = answers.loc[:, self.responses_column]
         else:
             raise TypeError("Tipo de columna de respuestas no soportado.")
+        pairs = list(column.items())
+        for start in range(0, len(pairs), self.query_batch_length):
+            yield pairs[start:start + self.query_batch_length]
 
-        if self.query_batch_length > 1:
-            # partition the dataset into batches of self.query_batch_length consecutive answers
-            # each batch will be appended to query_list
-            # the last batch may be smaller than self.query_batch_length
-            query_list = []
-            for i in range(0,len(dataset_answers),self.query_batch_length):
-                batch_slice = dataset_answers.iloc[i:i+self.query_batch_length,:]
-                gpt_input_list = [ 
-                    self.gpt_input_text(index,getcol(row))
-                    for index,row in batch_slice.iterrows() 
-                    ]
-                batch_message = {
-                    'role': 'user',
-                    'content': '\n'.join(gpt_input_list)
-                }
-                query_slice = prompt_preamble + [batch_message]
-                query_list.append(query_slice)
-        else:
+    def _batch_indices(self) -> list[list[int]]:
+        '''Indices of each batch, in query order. Derived from the sample and
+        query_batch_length, so they are also available in rerun_gpt_responses().'''
+        return [[i for i, _ in batch] for batch in self._iter_batches()]
 
-            def one_query(index,text):
-                return prompt_preamble + [{
-                    'role': 'user',
-                    'content': self.gpt_input_text(index,text)
-                }]
-                     
-            query_list = [ one_query(index,getcol(row)) 
-                           for index,row in dataset_answers.iterrows() 
-                         ]
-
-        self.queries = query_list
+    def build_gpt_queries(self):
+        '''One query per batch of answers, built by the prompt builder.'''
+        if self.queries is not None:
+            return self.queries
+        if self.prompt is None:
+            raise ValueError(f'"{self.evaluator_id}": no hay prompt')
+        builder = self._resolved_builder()
+        text = self.prompt.get_text()
+        self.queries = []
+        for batch in self._iter_batches():
+            prepared = [(i, self.preprocess_one_answer(a)) for i, a in batch]
+            self.queries.append(builder.build_query(text, prepared))
         return self.queries
 
     def send_gpt_queries(self):
@@ -606,56 +629,55 @@ class Evaluator(AbstractEvaluator):
     def get_stats(self):
         return self.stats
     
-    def postprocess_one_gpt_response(self,text):
+    def postprocess_one_gpt_response(self, values):
         '''(override this method as needed)
-        transform a GPT response to an answer into a usable text
+        Transform the values read for one answer before they go to the result
+        DataFrame. Classic mode: the assessment extracted by gpt_response_class.
+        New prompt format (RubricPromptBuilder): the list of values.
         '''
-        return text
+        return values
 
-    def process_gpt_responses(self):
+    def process_gpt_responses(self) -> pd.DataFrame:
         '''
-        Recupera la respuesta de GPT, la procesa y
-        extrae las evaluaciones correspondientes a cada respuesta
-        de la muestra evaluada.
-        Devuelve un DataFrame que es el mismo de la muestra,
-        añadiendo dos columnas al final: 
-        - una columna con la calificación 
-        - una columna con la descripción de la evaluación
+        Read the replies and return the sample with three result columns,
+        matched by index: COLNAME_AI_GRADES (values after
+        postprocess_one_gpt_response), COLNAME_AI_FULL_EVALUATIONS (full
+        response for each answer) and COLNAME_AI_STATUS (status of each answer).
         '''
         df = self.read_sample_answers().copy()
-        gpt_responses = self.receive_gpt_responses()
-        gpt_text_messages = [ x.choices[0].message.content
-                              for x in gpt_responses ]
-
-        # me obliga a usar la clase dos veces: como objeto y también como argumento
-        extractor = self.gpt_response_class
-        gpt_responses = extractor.extract_responses(extractor,gpt_text_messages)
-
-        # a partir de gpt_lines, obtener listas indexadas de respuestas y evaluaciones
-        get_score = lambda x: self.postprocess_one_gpt_response(x.get_assessment())
-        indexed_assessments = { x.get_index():get_score(x) for x in gpt_responses }
-        indexed_responses = { x.get_index():x.get_full_response() for x in gpt_responses }
-        # añadir columnas al dataframe, vinculadas por el índice
-        # NOTA: puede haber índices faltantes por errores en la respuesta de GPT
-        # por eso hay que usar .index.map (deja NaN en los que falten).
-        # Se sustituye la columna entera (no .loc): si la entrada ya trae
-        # estas columnas, no se hereda su tipo anterior.
-        df[COLNAME_AI_GRADES] = df.index.map(indexed_assessments)
-        df[COLNAME_AI_FULL_EVALUATIONS] = df.index.map(indexed_responses)
+        responses = self.receive_gpt_responses()
+        reader = self._resolved_builder().response_reader() \
+                 or ClassicResponseReader(self.gpt_response_class)
+        replies = [None if r is None
+                   else (r.choices[0].message.content, r.choices[0].finish_reason)
+                   for r in responses]
+        results = reader.read(replies, self._batch_indices())
+        grades = {r.index: self.postprocess_one_gpt_response(r.values)
+                  for r in results if r.values is not None}
+        full = {r.index: r.raw for r in results if r.raw is not None}
+        status = {r.index: r.status.value for r in results}
+        # Whole columns are replaced (not .loc): if the input already has these
+        # columns, their previous dtype is not inherited. Missing answers: NaN.
+        df[COLNAME_AI_GRADES] = df.index.map(grades)
+        df[COLNAME_AI_FULL_EVALUATIONS] = df.index.map(full)
+        df[COLNAME_AI_STATUS] = df.index.map(status)
 
         self.result = df
+        logger.info(f'"{self.evaluator_id}" {COLNAME_AI_STATUS}: '
+                    f'{df[COLNAME_AI_STATUS].value_counts().to_dict()}')
         logger.info(f'"{self.evaluator_id}" run successfully')
         return df
-    
-    def rerun_gpt_responses (self,gpt_responses_file):
+
+    def rerun_gpt_responses(self, gpt_responses_file):
         '''
-        Vuelve a procesar las respuestas de GPT recibidas en una
-        anterior ejecución, sin invocar de nuevo a GPT.
+        Process again the replies received in a previous run (saved by
+        save_gpt_responses()), without calling the model.
         '''
-        with open(gpt_responses_file,"r") as f:
+        with open(gpt_responses_file, "r") as f:
             gpt_responses = json.load(f)
-        # El JSON guarda diccionarios: se reconstruyen los objetos de OpenAI
-        self.gpt_responses = [ ChatCompletion.model_validate(x) for x in gpt_responses ]
+        # The JSON holds dicts: rebuild the OpenAI objects (null: failed request)
+        self.gpt_responses = [None if x is None else ChatCompletion.model_validate(x)
+                              for x in gpt_responses]
         df_result = self.process_gpt_responses()
         return df_result
 

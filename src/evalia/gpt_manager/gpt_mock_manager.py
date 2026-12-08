@@ -70,14 +70,12 @@ class GPTMockManager(GPTManager):
         """
 
         def single_dialog(query):
-            '''devolvemos los números encontrados en la última frase'''
+            '''One line [index, 0, "mock"] for each answer in the last message.
+            Answers are found as lines that start with "[<index>," (classic and
+            new prompt formats); JSON keeps each answer on a single line.'''
             last_message = query[-1]['content']
-            # detecta los ítems (líneas que empiezan por un número)
-            # y les añade una respuesta ficticia (un 1)
-            item_numbers = re.findall(r'^(\d+\.)', last_message, re.MULTILINE)
-            mock_answer = ' 1\n'
-            response = mock_answer.join(item_numbers) + mock_answer
-
+            item_numbers = re.findall(r'^\[\s*(\d+)\s*,', last_message, re.MULTILINE)
+            response = '\n'.join(f'[{n}, 0, "mock"]' for n in item_numbers)
             # modela la respuesta de GPT
             chat_completion = copy.deepcopy(chat_completion_mock)
             chat_completion.choices[0].message.content = response

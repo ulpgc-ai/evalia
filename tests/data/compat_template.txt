@@ -1,0 +1,2 @@
+Evalúa si la respuesta nombra {{TEMA}}.
+Formato: <número de respuesta>. <calificación>
