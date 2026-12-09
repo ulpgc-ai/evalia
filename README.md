@@ -27,134 +27,130 @@ El archivo [pyproject.toml](pyproject.toml) indica las dependencias de este mód
 * `EVALIA_CACHE_DIR` Ruta de los archivos temporales de la aplicación (archivos _pickle_, copias de las respuestas de GPT y archivos JSONL de la Batch API). Si se omite, se usa la ruta por defecto para los archivos de caché de "evalia".
 * `EVALIA_LOG_DIR` Ruta de los archivos de registro (_logs_) de la aplicación. Si se omite, se usa la ruta por defecto del sistema operativo para los _logs_ de "evalia".
 * `EVALIA_RUN_HIGH_COST_TESTS` (para el desarrollador). Si vale 1, habilita la ejecución de unidades de test de alto coste potencial (que consumen mucho tiempo o que interactúan mucho con el motor de IA).
+* `EVALIA_TEST_MODEL` (para el desarrollador). Modelo de los tests que llaman a la API (por defecto, `gpt-5.5`).
 
 ## Ejemplo básico
 
-Pueden verse varios ejemplos en la carpeta [examples](examples). 
-A continuación se muestra el ejemplo inicial, [example01.py](examples/example01.py).
+Pueden verse varios ejemplos en la carpeta [examples](examples).
+Este es el inicial, [example01.py](examples/example01.py), algo abreviado:
 
 ```python
 import pandas as pd
-
-# Clase para evaluador automático
 from evalia.evaluators import Evaluator
+from evalia.prompts import PromptFromString, RubricPromptBuilder
 
-# Para leer prompts desde cadenas de texto
-from evalia.prompts import PromptFromString
-
-# Para indicar el modelo GPT que se va a usar
-MODELO_GPT = 'gpt-4o-mini'
-
-# Un prompt
+# El prompt explica cómo evaluar UNA respuesta y qué valores devolver
 mi_prompt = '''
-Eres un evaluador de geografía y te han pedido que evalúes si los estudiantes 
+Eres un profesor de geografía y vas a evaluar si tus estudiantes
 conocen las capitales de los países europeos.
 Al estudiante se le da la siguiente instrucción:
 "escribe una lista de cinco capitales europeas".
-A continuación te pasaré una lista de respuestas de estudiantes. 
-Cada respuesta tiene un número de índice y la lista de ciudades.
+La respuesta del estudiante es una lista de ciudades.
+
 Tienes que calificar cada respuesta de la siguiente forma:
 1 = hay al menos cinco nombres y todos son capitales europeas.
 0 = cualquier otro caso.
-No importan las faltas de ortografía: 
-por ejemplo, considera correctas "Berlin" y "Verlin".
-Tu calificación debe venir en este formato: <número de respuesta>. <calificación>
+No importan las faltas de ortografía, por ejemplo considera correctas "Berlin" y "Verlin".
+
+Por cada respuesta, devuelve:
+- La calificación (1 o 0)
+- Una breve justificación de la calificación.
 '''
 
-# Un conjunto de respuestas para evaluar
-respuestas_estudiantes = {
+respuestas_estudiantes = pd.DataFrame({
     "respuesta": [
         "Madrid, París, Berlín, Roma, Lisboa",
-        "Madriz, Paris, Verlin, Rroma, Lisbona", # con faltas de ortografía
+        "Madriz, Paris, Verlin, Rroma, Lisbona",    # con faltas de ortografía
         "París, Londres",
-        "Pekín, Tokio, París, Roma, Copenhague, Londres",
         "esto es una respuesta inválida",
-        "Madrid, París, Berlín, Roma, Lisboa, Londres",
-        "Barcelona, Londres, Rotterdam, Salzburgo"
-        ],
-    "calificación real": [1, 1, 0, 0, 0, 1, 0]
-}
+    ]
+})
 
-# El evaluador automático
 evaluador = Evaluator(
-    evaluator_id = "capitales europeas",
-    student_responses = pd.DataFrame(respuestas_estudiantes),
-    responses_column = "respuesta",
-    prompt = PromptFromString(mi_prompt),
-    gpt_manager = MODELO_GPT,
-    query_batch_length=20
+    evaluator_id="capitales europeas",
+    student_responses=respuestas_estudiantes,
+    responses_column="respuesta",
+    prompt=PromptFromString(mi_prompt),
+    prompt_builder=RubricPromptBuilder(),    # formato nuevo de prompt
+    gpt_manager="gpt-4o-mini",
+    query_batch_length=20,                   # respuestas por petición
 )
 
-# El parámetro query_batch_length indica cómo se empaquetan las peticiones a GPT.
-# El valor 20 significa que las respuestas se enviarán a GPT en grupos de 20.
-
-# Ejecuta la evaluación y devuelve un dataframe con el resultado
-df_result = evaluador.run()
-
-print("Resultados:")
+df_result = evaluador.run()     # el DataFrame original, con tres columnas más
 print(df_result)
-
-# Imprime estadísticas: tokens y tiempo consumido
-print(evaluador.get_stats())
+print(evaluador.get_stats())    # tokens y tiempo consumidos
 ```
 
 ## Comentarios al ejemplo
 
-### Diseño del _prompt_
+### El _prompt_
 
-Internamente, el framework usa un número de respuesta para asociar 
-las respuestas de GPT con los datos de origen. Es importante indicarlo a GPT:
+El _prompt_ dice **cómo evaluar una respuesta** y **qué valores devolver**.
+Evalia se encarga de genear lotes de respuestas para evaluar y aplicarle a
+cada respuesta las indicaciones del _prompt_.
 
-```
-Cada respuesta tiene un número de índice y la lista de ciudades.
-```
-
-También es importante indicarle a GPT cómo debe dar formato a
-sus evaluaciones. En este caso, le decimos que devuelva un número de respuesta 
-seguido de un punto y luego el texto de la evaluación:
+La salida desde GPT es una lista JSON que tiene como primer elemento el 
+índice numérico de la respuesta (empezando en cero) y después, los valores
+que se han indicado en el _prompt_: una puntuación numérica y una cadena
+de texto con la justificación.
 
 ```
-Tu calificación debe venir en este formato: <número de respuesta>. <calificación>
+[0, 1, "Las cinco ciudades son capitales europeas."]
+[1, 1, "Hay faltas de ortografía, pero son cinco capitales."]
+[2, 0, "Solo hay dos capitales."]
 ```
 
-Por defecto, en este framework se espera que el resultado de GPT sea de una única
-línea por cada respuesta evaluada. 
-El sistema está preparado para procesar resultados más complejos y flexibles, 
-por ejemplo que GPT devuelva objetos JSON. 
-Esto se controla mediante la clase `GPTResponse` y sus herederas.
+Algunos consejos:
 
-En el ejemplo [example02.py](examples/example02.py) se muestra cómo trabajar 
-con resultados en formato JSON.
+- Termina con la lista de valores y di cuántos son: «Estos son los tres valores que debes devolver: …».
+- Si un valor es una lista (p. ej. las palabras con errores), dilo: «Lista de …».
+- Si pones ejemplos de valores, escríbelos como JSON: comillas dobles (`["está", "que"]`),
+  nunca comillas simples ni paréntesis. El modelo tiende a imitar los ejemplos.
+- Los modelos antiguos o pequeños son menos fibles: con `gpt-4o-mini`, el ejemplo 01
+  califica mal la respuesta de seis capitales.
 
-### DataFrame con el resultado 
+### El resultado
 
-El _data frame_ con el resultado tiene la misma estructura que el original, 
-con dos columnas añadidas:
+`run()` devuelve el DataFrame de entrada con tres columnas más:
 
-- "Calificación GPT"
-- "Respuesta completa GPT"
+| Columna | Contenido |
+|---|---|
+| `evaluación IA` | los valores, sin el índice: `[1, "Las cinco ciudades son…"]` |
+| `respuesta completa IA` | la línea tal como la escribió el modelo |
+| `estado IA` | si la línea se pudo leer bien |
 
-Por defecto, la columna "Respuesta completa GPT" tiene el texto de GPT, 
-sin procesar. La columna "Calificación GPT" tiene el texto, quitándole
-el número de índice de la respuesta.
+Antes de usar las notas, conviene mirar `estado IA`:
 
-El programador puede sobreescribir el método
-`Evaluator.postprocess_one_gpt_response()` para procesar la respuesta
-de GPT y obtener una calificación sencilla, que irá a 
-la columna "Calificación GPT". 
-El ejemplo [ejemplo03.py](examples/example03.py) tiene una muestra de cómo
-hacer ese tratamiento.
+- `ok`.
+- `línea reparada`: la línea traía caracteres de más al final o le faltaba algún `]`, y Evalia la
+  ha arreglado. La original queda en `respuesta completa IA`.
+- `línea no válida`: no es una lista JSON y no se pudo reparar.
+- `falta`: el modelo no devolvió esa respuesta, o la petición falló.
+- `respuesta cortada`: el modelo se quedó sin tokens antes de llegar a ella.
+- `índice duplicado`: hay dos líneas con el mismo índice (se queda la primera).
+- `nº de valores distinto`: la línea tiene más o menos valores que la mayoría.
 
-### Agrupar las peticiones en lotes (query_batch_length)
+### Tratar los valores: `postprocess_one_gpt_response()`
 
-El parámetro `query_batch_length` indica cómo se empaquetan las peticiones a GPT. 
-El valor 20 del ejemplo significa que las respuestas 
-se enviarán a GPT en grupos de 20.
-El agrupamiento en lotes ayuda a reducir costes de uso del GPT, ya que todo el
-lote comparte un único _prompt_ de instrucciones.
+Para quedarse con una nota numérica, o calcularla a partir de los valores, se redefine
+`postprocess_one_gpt_response(values)` en una subclase de `Evaluator`: recibe la lista de valores
+de cada respuesta, y lo que devuelva va a `evaluación IA`.
+Hay ejemplos en [example03.py](examples/example03.py) y [example12.py](examples/example12.py).
 
-El tamaño del lote no afecta a la estructura o al contenido del _data frame_
-de respuesta.
+### Agrupar las peticiones en lotes (`query_batch_length`)
+
+Con `query_batch_length=20`, las respuestas se envían al modelo en grupos de 20.
+Así se ahorra, porque todo el lote comparte el mismo _prompt_. El tamaño del lote no cambia
+el DataFrame del resultado.
+
+### El formato clásico
+
+Sin `prompt_builder`, Evalia funciona como en versiones anteriores: el _prompt_ tiene que explicar
+que cada respuesta lleva un índice y en qué formato hay que contestar, y la lectura la hace una
+clase `GPTResponse` (parámetro `gpt_response_class`). Los programas escritos así siguen
+funcionando, y ahora también tienen la columna `estado IA`.
+Ver [example02.py](examples/example02.py). Este formato se mantiene por
+compatibilidad con versiones antiguas y se retirará próximamente.
 
 
 ## Código fuente: Ficheros principales
@@ -164,8 +160,8 @@ de respuesta.
 Una interfaz sencilla con la API de OpenAI, adaptada a nuestro sistema. 
 Implementa contención automática del tráfico con OpenAI,
 para evitar superar los límites de tokens por minuto y de peticiones por minuto.
-- __[gpt_responses.py](src/evalia/gpt_responses.py)__. Clases para el tratamiento de las evaluaciones procedentes de GPT. Se definen tres clases concretas: `GPTResponseOneLine`, `GPTResponseMultiline` y `GPTResponseJSON`, según si las respuestas vienen en una línea, en bloques de texto o en una lista JSON.
-- __[prompts.py](src/evalia/prompts.py)__. Clases que producen instrucciones (_prompts_) a partir de distintas fuentes: fichero de texto plano, fichero JSON, etc.
+- __[gpt_responses.py](src/evalia/gpt_responses.py)__. Lectura de las respuestas del modelo. `RubricResponseReader` lee el formato nuevo (y repara las líneas que se pueden arreglar); `GPTResponseOneLine`, `GPTResponseMultiLine` y `GPTResponseJSON`, el formato clásico.
+- __[prompts.py](src/evalia/prompts.py)__. De dónde sale el _prompt_ (`PromptFromString`, `PromptFromTextFile`…) y cómo se arma cada petición: `RubricPromptBuilder` para el formato nuevo, `ClassicPromptBuilder` para el clásico.
 
 ## Arquitectura del software
 
