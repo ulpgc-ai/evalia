@@ -134,9 +134,10 @@ de formato que aparezca en las instrucciones:
 - El índice es el mismo número que acompaña a la respuesta evaluada.
 - Cada valor de la lista tendrá el tipo apropiado, según cómo se haya definido
   en las instrucciones: un número, una cadena JSON o una (sub)lista JSON.
+- Cuando uno de los valores de salida esté definido como una lista, 
+  resuélvelo como una (sub)lista JSON.
 - No escribas nada más: ni encabezados, ni explicaciones, ni bloques de código. 
   Solamente las listas JSON, una por cada respuesta."""
-
 
 class RubricPromptBuilder(PromptBuilder):
     '''New prompt format: Evalia's protocol in the system message, the prompt
