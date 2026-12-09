@@ -4,6 +4,41 @@ Todas las modificaciones importantes de este proyecto quedan documentadas en est
 El formato está basado en [Keep a Changelog](https://keepachangelog.com/) y sigue [Semantic Versioning](https://semver.org/).
 
 ---
+## [0.6.0] - 2026-12-09
+
+Formato nuevo de _prompt_: el _prompt_ describe cómo evaluar UNA respuesta y qué valores devolver;
+Evalia se encarga del resto. Ver el README.
+
+### Añadido
+- `Evaluator(..., prompt_builder=RubricPromptBuilder())`: activa el formato nuevo. Evalia añade un
+  _prompt_ de sistema con el protocolo y pide una lista JSON por respuesta, con el índice delante.
+- Lectura del formato nuevo (`RubricResponseReader`). Repara las líneas con caracteres de más al
+  final o con algún `]` de menos, y detecta respuestas que faltan, cortadas, con índice duplicado o
+  con un número de valores distinto.
+- Columna `estado IA` en el resultado, en todos los modos.
+- `PromptBuilder` (`ClassicPromptBuilder`, `CoTPromptBuilder`, `MessagesPromptBuilder`): separan cómo
+  se arma cada petición de dónde sale el texto del _prompt_ (`PromptSource`).
+- Test de extremo a extremo con el ejemplo de las capitales. Llama a la API: solo se ejecuta con
+  `EVALIA_RUN_HIGH_COST_TESTS=1`. `EVALIA_TEST_MODEL` elige el modelo (por defecto, `gpt-5.5`).
+
+### Cambiado
+- El resultado tiene una columna más (`estado IA`). Los programas que comprueben el número de
+  columnas deben tenerlo en cuenta.
+- El simulador (`mock`) devuelve una línea `[índice, 0, "mock"]` por respuesta.
+- Los ejemplos 01, 03, 11 y 12 usan el formato nuevo. El 02 sigue con el clásico.
+
+### Obsoleto
+- `gpt_input_text()`, `build_prompt_preamble()` y `PromptSource.get_prompt()`. Se pueden seguir
+  llamando (con un aviso), pero Evalia ya no los usa: redefinirlos en una subclase no tiene efecto.
+  Para cambiar cómo se envía cada respuesta, `preprocess_one_answer()` o un `PromptBuilder`.
+- El formato clásico (`gpt_response_class` y las clases `GPTResponse`) se retirará más adelante.
+
+### Arreglado
+- Batch API: las respuestas se ordenan por `custom_id`, y una petición fallida deja sus respuestas
+  como `falta` en lugar de descolocar las demás. `save_gpt_responses()` y `rerun_gpt_responses()`
+  admiten esas peticiones fallidas.
+
+
 ## [0.5.1] - 2026-12-06
 
 ### Arreglado
