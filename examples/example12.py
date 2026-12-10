@@ -6,16 +6,15 @@ Versión con tratamiento posterior de las respuestas de GPT
 # añadir la ruta actual para poder importar los módulos
 import pandas as pd
 import os
-import re
 
 # Evaluador automático
 from evalia.evaluators import Evaluator
 
 # Para leer prompts desde ficheros de texto
-from evalia.prompts import PromptFromTextFile
+from evalia.prompts import PromptFromTextFile, RubricPromptBuilder
 
 # Para configurar el modelo GPT que se va a usar
-MODELO_GPT = 'gpt-4o-mini'
+MODELO_GPT = 'gpt-5.5'
 
 # Directorio de salida
 OUTPUT_DIR = "./output"
@@ -34,7 +33,6 @@ respuestas_estudiantes = {
 }
 
 PROMPT_FILE = "./examples/prompt_oraciones_compuestas.txt"
-prompt = PromptFromTextFile(PROMPT_FILE)
 
 class EvaluadorOracionesCompuestas(Evaluator):
 
@@ -42,33 +40,34 @@ class EvaluadorOracionesCompuestas(Evaluator):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
 
-    # GPT devuelve por cada respuesta un texto elaborado.
+    # GPT devuelve por cada respuesta unas listas con verbos y conectores.
     # El método postprocess_one_gpt_response() extrae una calificación
-    # numérica a partir del texto de GPT. 
+    # numérica a partir de esa respuesta estructurada.
     def postprocess_one_gpt_response(self,text):
         """
         Calcula si una respuesta de GPT está OK o no:
         - al menos 2 verbos
         - al menos 1 conector
-        Ejemplos de textos:
-        20. 2 verbos (piensa, está), 1 conector (que).
-        21. 1 verbo (estaba), 0 conectores.
+        Ejemplos:
+        [ ['piensa', 'está'], ['que']] --> ok, devuelve un 1
+        [ ['estaba'], []] --> no ok, devuelve un 0
         """
         try:
-            text=str.lower(text)
-            str_verbos = re.findall(r'(\d+)\s+(?:verbo)', text)
-            nverbos = 0 if not str_verbos else int(str_verbos[0])
-            str_conectores = re.findall(r'(\d+)\s+(?:conector)', text)
-            nconectores = 0 if not str_conectores else int(str_conectores[0])
-            return int(nverbos>=2 and nconectores>=1)
+            if isinstance(text, list) and len(text) >= 2:
+                nverbos = len(text[0])
+                nconectores = len(text[1])
+                return int(nverbos>=2 and nconectores>=1)
+            else:
+                return 0
         except:
             return None
         
 
 evaluador = EvaluadorOracionesCompuestas(
-    evaluator_id = "oraciones_compuestas",
+    evaluator_id = "oraciones_compuestas_12",
     student_responses = pd.DataFrame(respuestas_estudiantes),
-    prompt = prompt,
+    prompt = PromptFromTextFile(PROMPT_FILE),
+    prompt_builder = RubricPromptBuilder(),
     gpt_manager = MODELO_GPT,
     query_batch_length=20
 )
