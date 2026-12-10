@@ -86,7 +86,7 @@ print(evaluador.get_stats())    # tokens y tiempo consumidos
 ### El _prompt_
 
 El _prompt_ dice **cómo evaluar una respuesta** y **qué valores devolver**.
-Evalia se encarga de genear lotes de respuestas para evaluar y aplicarle a
+Evalia se encarga de generar lotes de respuestas para evaluar y aplicarle a
 cada respuesta las indicaciones del _prompt_.
 
 La salida desde GPT es una lista JSON que tiene como primer elemento el 
@@ -102,12 +102,11 @@ de texto con la justificación.
 
 Algunos consejos:
 
-- Termina con la lista de valores y di cuántos son: «Estos son los tres valores que debes devolver: …».
+- Termina con la lista de valores y escribe cuántos son: «Estos son los tres valores que debes devolver: …».
 - Si un valor es una lista (p. ej. las palabras con errores), dilo: «Lista de …».
 - Si pones ejemplos de valores, escríbelos como JSON: comillas dobles (`["está", "que"]`),
   nunca comillas simples ni paréntesis. El modelo tiende a imitar los ejemplos.
-- Los modelos antiguos o pequeños son menos fibles: con `gpt-4o-mini`, el ejemplo 01
-  califica mal la respuesta de seis capitales.
+- Usa `gpt-4o` o un modelo más reciente. El ejemplo usa `gpt-4o-mini`, barato y antiguo, precisamente para ilustrar que corrige erróneamente alguna de las respuestas.
 
 ### El resultado
 
@@ -140,8 +139,14 @@ Hay ejemplos en [example03.py](examples/example03.py) y [example12.py](examples/
 ### Agrupar las peticiones en lotes (`query_batch_length`)
 
 Con `query_batch_length=20`, las respuestas se envían al modelo en grupos de 20.
-Así se ahorra, porque todo el lote comparte el mismo _prompt_. El tamaño del lote no cambia
+Así se ahorran muchos _tokens_, porque todo el lote comparte el mismo _prompt_. El tamaño del lote no cambia
 el DataFrame del resultado.
+
+_NOTA:_ el tamaño del lote puede influir en las calificaciones, ya que el modelo ve todas las respuestas del lote y eso le ayuda a calibrar. Este efecto se observa sobre todo en rúbricas de evaluación ambiguas o poco objetivas. 
+
+Además, si el lote es exageradamente grande, se puede alcanzar el límite del contexto, o se pueden notar defectos en la evaluación.
+
+En tu uso diario de Evalia, tendrás que jugar con el tamaño del lote para obtener la mejor combinación de precisión y coste. En nuestra experiencia, un tamaño entre 20 y 40 funciona bien para textos cortos (100-200 palabras).
 
 ### El formato clásico
 
@@ -151,6 +156,10 @@ clase `GPTResponse` (parámetro `gpt_response_class`). Los programas escritos as
 funcionando, y ahora también tienen la columna `estado IA`.
 Ver [example02.py](examples/example02.py). Este formato se mantiene por
 compatibilidad con versiones antiguas y se retirará próximamente.
+
+Al pasar un _prompt_ del formato clásico al nuevo, o al cambiar el tamaño del lote, compara las
+notas con las de una muestra corregida por personas: en las escalas pueden moverse unas décimas, y
+quizá haya que ajustar los umbrales.
 
 
 ## Código fuente: Ficheros principales
